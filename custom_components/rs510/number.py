@@ -6,11 +6,12 @@ from homeassistant.components.number import NumberDeviceClass, NumberEntity, Num
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfFrequency
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import RS510DataUpdateCoordinator
+from . import RS510DataUpdateCoordinator, entry_config
 from .const import (
     CONF_MAX_FREQUENCY,
     CONF_MIN_FREQUENCY,
@@ -33,9 +34,8 @@ async def async_setup_entry(
 class RS510FrequencyNumber(CoordinatorEntity[RS510DataUpdateCoordinator], NumberEntity):
     """Number entity to set the inverter output frequency in Hz.
 
-    Setting a value writes to REG_FREQ_SETPOINT (0x2502) and starts the motor.
-    The displayed value reflects the frequency command echo from REG_SET_FREQ
-    (0x2523) while running, or 0 when stopped.
+    Setting a value only writes REG_FREQ_SETPOINT (0x2502); it does not start
+    the motor. The displayed value is the last known setpoint.
     """
 
     _attr_has_entity_name = True
@@ -59,11 +59,12 @@ class RS510FrequencyNumber(CoordinatorEntity[RS510DataUpdateCoordinator], Number
             manufacturer="RSPro",
             model="RS510-2P7-SH1",
         )
+        config = entry_config(entry)
         self._attr_native_min_value = float(
-            entry.data.get(CONF_MIN_FREQUENCY, DEFAULT_MIN_FREQUENCY)
+            config.get(CONF_MIN_FREQUENCY, DEFAULT_MIN_FREQUENCY)
         )
         self._attr_native_max_value = float(
-            entry.data.get(CONF_MAX_FREQUENCY, DEFAULT_MAX_FREQUENCY)
+            config.get(CONF_MAX_FREQUENCY, DEFAULT_MAX_FREQUENCY)
         )
         self._client = coordinator.client
         self._optimistic_value: float | None = None
@@ -78,17 +79,14 @@ class RS510FrequencyNumber(CoordinatorEntity[RS510DataUpdateCoordinator], Number
             return self._optimistic_value
         if self.coordinator.data is None:
             return None
-        # Use set_frequency_hz (command echo 0x2523) when running,
-        # output_frequency_hz (0x2524) as fallback
-        if self.coordinator.data.is_running:
-            return round(self.coordinator.data.set_frequency_hz, 2)
-        return round(self.coordinator.data.output_frequency_hz, 2)
+        frequency = self._client.last_frequency_hz
+        return None if frequency is None else round(frequency, 2)
 
     async def async_set_native_value(self, value: float) -> None:
-        ok = await self._client.async_set_frequency(value)
-        if ok:
-            self._optimistic_value = round(value, 2)
-            self.async_write_ha_state()
+        if not await self._client.async_set_frequency(value):
+            raise HomeAssistantError("RS510: Sollfrequenz konnte nicht gesetzt werden")
+        self._optimistic_value = round(value, 2)
+        self.async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:

@@ -92,7 +92,7 @@ class RS510ModbusClient:
         self._client: AsyncModbusSerialClient | None = None
         self._lock = asyncio.Lock()
         self._consecutive_failures = 0
-        self._last_freq_value: int = 1500  # default 15.00 Hz
+        self._last_frequency_hz: float | None = None
 
     # ------------------------------------------------------------------
     # Connection management
@@ -132,6 +132,11 @@ class RS510ModbusClient:
             and self._consecutive_failures < _MAX_FAILURES
         )
 
+    @property
+    def last_frequency_hz(self) -> float | None:
+        """Last known frequency setpoint, or None if none was seen yet."""
+        return self._last_frequency_hz
+
     # ------------------------------------------------------------------
     # Status polling
     # ------------------------------------------------------------------
@@ -167,6 +172,8 @@ class RS510ModbusClient:
                 self._consecutive_failures = 0
                 status_word = regs[0]   # 0x2520
                 fault_code  = regs[1]   # 0x2521
+                if regs[3] > 0:
+                    self._last_frequency_hz = regs[3] / 100.0
                 return RS510Status(
                     is_running=bool(status_word & STATUS_BIT_RUNNING),
                     is_reverse=bool(status_word & STATUS_BIT_REVERSE),
@@ -216,13 +223,20 @@ class RS510ModbusClient:
         return ok
 
     async def async_set_frequency(self, frequency_hz: float) -> bool:
-        """Set output frequency (Hz). Also sends run-forward command so motor starts."""
-        value = int(round(frequency_hz * 100))
-        self._last_freq_value = value
-        ok = await self._write_register(REG_FREQ_SETPOINT, value)
+        """Write the frequency setpoint (Hz) without starting the motor."""
+        ok = await self._write_register(
+            REG_FREQ_SETPOINT, int(round(frequency_hz * 100))
+        )
         if ok:
-            ok = await self._write_register(REG_CONTROL_CMD, CMD_RUN_FORWARD)
+            self._last_frequency_hz = frequency_hz
         return ok
+
+    async def async_run_at_frequency(self, frequency_hz: float) -> bool:
+        """Write the frequency setpoint (Hz) and start the motor forward."""
+        return (
+            await self.async_set_frequency(frequency_hz)
+            and await self.async_run_forward()
+        )
 
     async def async_read_parameter(self, address: int) -> Optional[int]:
         """Read a single parameter register."""

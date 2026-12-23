@@ -63,7 +63,7 @@ HA neu starten.
 
 1. **Einstellungen → Geräte & Dienste → Integration hinzufügen → RS510**
 2. Felder ausfüllen:
-   - **Serieller Port**: z. B. `/dev/ttyUSB0` oder `/dev/ttyACM0`
+   - **Serieller Port**: am besten der feste Pfad `/dev/serial/by-id/…`; `/dev/ttyACM0` und `/dev/ttyUSB0` können sich nach einem Neustart ändern. Später änderbar über **Neu konfigurieren**
    - **Baudrate**: `19200` (Werkseinstellung)
    - **Slave-Adresse**: `1` (Werkseinstellung P09-00)
    - **Mindestfrequenz**: entspricht 0 % (empfohlen: `0` oder `5`)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -25,6 +26,11 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["fan", "number", "sensor", "switch"]
 
 
+def entry_config(entry: ConfigEntry) -> dict[str, Any]:
+    """Return the effective settings; options override the initial data."""
+    return {**entry.data, **entry.options}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up RS510 from a config entry."""
     client = RS510ModbusClient(
@@ -38,7 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"RS510: Keine Verbindung zu {entry.data[CONF_SERIAL_PORT]}"
         )
 
-    poll_interval = entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+    poll_interval = entry_config(entry).get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
 
     coordinator = RS510DataUpdateCoordinator(
         hass,
@@ -47,7 +53,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry_id=entry.entry_id,
     )
 
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady:
+        # Release the serial port, otherwise every retry leaks an open handle
+        await client.async_disconnect()
+        raise
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "coordinator": coordinator,

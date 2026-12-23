@@ -9,11 +9,12 @@ from typing import Any
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import RS510DataUpdateCoordinator
+from . import RS510DataUpdateCoordinator, entry_config
 from .const import (
     CONF_MAX_FREQUENCY,
     CONF_MIN_FREQUENCY,
@@ -69,8 +70,9 @@ class RS510Fan(CoordinatorEntity[RS510DataUpdateCoordinator], FanEntity):
             manufacturer="RSPro",
             model="RS510-2P7-SH1",
         )
-        self._min_freq: float = entry.data.get(CONF_MIN_FREQUENCY, DEFAULT_MIN_FREQUENCY)
-        self._max_freq: float = entry.data.get(CONF_MAX_FREQUENCY, DEFAULT_MAX_FREQUENCY)
+        config = entry_config(entry)
+        self._min_freq: float = config.get(CONF_MIN_FREQUENCY, DEFAULT_MIN_FREQUENCY)
+        self._max_freq: float = config.get(CONF_MAX_FREQUENCY, DEFAULT_MAX_FREQUENCY)
         self._client = coordinator.client
 
         self._opt_percentage: int | None = None
@@ -99,7 +101,9 @@ class RS510Fan(CoordinatorEntity[RS510DataUpdateCoordinator], FanEntity):
             return self._opt_percentage
         if self.coordinator.data is None or not self.coordinator.data.is_running:
             return 0
-        return self._freq_to_pct(self.coordinator.data.output_frequency_hz)
+        # Setpoint, not output: the output lags behind while the motor ramps.
+        # A running fan never reports 0 %, which Home Assistant treats as off.
+        return max(1, self._freq_to_pct(self.coordinator.data.set_frequency_hz))
 
     @property
     def preset_mode(self) -> str | None:
@@ -107,7 +111,7 @@ class RS510Fan(CoordinatorEntity[RS510DataUpdateCoordinator], FanEntity):
             return self._opt_preset
         if self.coordinator.data is None or not self.coordinator.data.is_running:
             return None
-        current_freq = self.coordinator.data.output_frequency_hz
+        current_freq = self.coordinator.data.set_frequency_hz
         for name, freq in PRESET_FREQUENCY.items():
             if math.isclose(current_freq, freq, abs_tol=0.5):
                 return name
@@ -127,15 +131,18 @@ class RS510Fan(CoordinatorEntity[RS510DataUpdateCoordinator], FanEntity):
             await self._apply_preset(preset_mode)
         elif percentage is not None:
             await self._apply_percentage(percentage)
+        elif (last := self._client.last_frequency_hz) is not None:
+            await self._apply_percentage(max(1, self._freq_to_pct(last)))
         else:
             await self._apply_preset(PRESET_MEDIUM)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if await self._client.async_stop():
-            self._opt_on = False
-            self._opt_percentage = 0
-            self._opt_preset = None
-            self.async_write_ha_state()
+        if not await self._client.async_stop():
+            raise HomeAssistantError("RS510: Stoppbefehl fehlgeschlagen")
+        self._opt_on = False
+        self._opt_percentage = 0
+        self._opt_preset = None
+        self.async_write_ha_state()
 
     async def async_set_percentage(self, percentage: int) -> None:
         if percentage == 0:
@@ -152,22 +159,23 @@ class RS510Fan(CoordinatorEntity[RS510DataUpdateCoordinator], FanEntity):
 
     async def _apply_percentage(self, percentage: int) -> None:
         freq = self._pct_to_freq(percentage)
-        # async_set_frequency writes frequency then run-forward in one sequence
-        ok = await self._client.async_set_frequency(freq)
-        if ok:
-            self._opt_percentage = percentage
-            self._opt_preset = None
-            self._opt_on = True
-            self.async_write_ha_state()
+        await self._run_at(freq)
+        self._opt_percentage = percentage
+        self._opt_preset = None
+        self._opt_on = True
+        self.async_write_ha_state()
 
     async def _apply_preset(self, preset_mode: str) -> None:
-        freq = PRESET_FREQUENCY[preset_mode]
-        ok = await self._client.async_set_frequency(freq)
-        if ok:
-            self._opt_percentage = self._freq_to_pct(freq)
-            self._opt_preset = preset_mode
-            self._opt_on = True
-            self.async_write_ha_state()
+        freq = max(self._min_freq, min(self._max_freq, PRESET_FREQUENCY[preset_mode]))
+        await self._run_at(freq)
+        self._opt_percentage = max(1, self._freq_to_pct(freq))
+        self._opt_preset = preset_mode
+        self._opt_on = True
+        self.async_write_ha_state()
+
+    async def _run_at(self, freq: float) -> None:
+        if not await self._client.async_run_at_frequency(freq):
+            raise HomeAssistantError("RS510: Lüfter konnte nicht gestartet werden")
 
     def _pct_to_freq(self, percentage: int) -> float:
         pct = max(0, min(100, percentage))

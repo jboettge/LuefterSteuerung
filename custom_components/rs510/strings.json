@@ -20,6 +20,15 @@
           "max_frequency": "Corresponds to 100 % fan speed (P00-12, factory default: 50 Hz)",
           "poll_interval": "How often Home Assistant reads the inverter status"
         }
+      },
+      "reconfigure": {
+        "title": "Change connection",
+        "description": "Prefer the stable path under /dev/serial/by-id/, because /dev/ttyACM numbers can change after a restart.",
+        "data": {
+          "serial_port": "Serial port",
+          "baudrate": "Baud rate",
+          "slave_address": "Modbus slave address"
+        }
       }
     },
     "error": {
@@ -28,7 +37,8 @@
       "freq_range_invalid": "Minimum frequency must be less than maximum frequency."
     },
     "abort": {
-      "already_configured": "This inverter is already configured."
+      "already_configured": "This inverter is already configured.",
+      "reconfigure_successful": "Connection settings were updated."
     }
   },
   "options": {

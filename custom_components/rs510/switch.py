@@ -7,6 +7,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -69,14 +70,16 @@ class RS510Switch(CoordinatorEntity[RS510DataUpdateCoordinator], SwitchEntity):
         return self.coordinator.data.is_running
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if await self._client.async_run_forward():
-            self._optimistic_state = True
-            self.async_write_ha_state()
+        if not await self._client.async_run_forward():
+            raise HomeAssistantError("RS510: Startbefehl fehlgeschlagen")
+        self._optimistic_state = True
+        self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if await self._client.async_stop():
-            self._optimistic_state = False
-            self.async_write_ha_state()
+        if not await self._client.async_stop():
+            raise HomeAssistantError("RS510: Stoppbefehl fehlgeschlagen")
+        self._optimistic_state = False
+        self.async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:

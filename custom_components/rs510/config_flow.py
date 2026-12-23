@@ -94,6 +94,43 @@ class RS510ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict | None = None
+    ) -> FlowResult:
+        """Change the connection settings, e.g. to a stable /dev/serial/by-id path.
+
+        The port is in use by the running entry, so it is not probed here; the
+        update listener reloads the entry with the new settings.
+        """
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if user_input is not None:
+            unique_id = (
+                f"{user_input[CONF_SERIAL_PORT]}_{user_input[CONF_SLAVE_ADDRESS]}"
+            )
+            for other in self._async_current_entries():
+                if other.entry_id != entry.entry_id and other.unique_id == unique_id:
+                    return self.async_abort(reason="already_configured")
+            self.hass.config_entries.async_update_entry(
+                entry, unique_id=unique_id, data={**entry.data, **user_input}
+            )
+            return self.async_abort(reason="reconfigure_successful")
+
+        data = entry.data
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_SERIAL_PORT, default=data[CONF_SERIAL_PORT]): str,
+                    vol.Required(CONF_BAUDRATE, default=data[CONF_BAUDRATE]): vol.In(
+                        _BAUDRATES
+                    ),
+                    vol.Required(
+                        CONF_SLAVE_ADDRESS, default=data[CONF_SLAVE_ADDRESS]
+                    ): vol.All(int, vol.Range(min=1, max=32)),
+                }
+            ),
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(
@@ -107,7 +144,7 @@ class RS510OptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict | None = None
     ) -> FlowResult:
         errors: dict[str, str] = {}
-        data = self.config_entry.data
+        data = {**self.config_entry.data, **self.config_entry.options}
 
         if user_input is not None:
             if user_input[CONF_MIN_FREQUENCY] >= user_input[CONF_MAX_FREQUENCY]:

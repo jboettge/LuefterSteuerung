@@ -20,6 +20,15 @@
           "max_frequency": "Entspricht 100 % Lüftergeschwindigkeit (P00-12, Standard: 50 Hz)",
           "poll_interval": "Wie oft Home Assistant den Umrichterstatus liest"
         }
+      },
+      "reconfigure": {
+        "title": "Verbindung ändern",
+        "description": "Am besten den festen Pfad unter /dev/serial/by-id/ verwenden, denn die Nummer von /dev/ttyACM kann sich nach einem Neustart ändern.",
+        "data": {
+          "serial_port": "Serieller Port",
+          "baudrate": "Baudrate",
+          "slave_address": "Modbus Slave-Adresse"
+        }
       }
     },
     "error": {
@@ -28,7 +37,8 @@
       "freq_range_invalid": "Mindestfrequenz muss kleiner als Höchstfrequenz sein."
     },
     "abort": {
-      "already_configured": "Dieser Umrichter ist bereits konfiguriert."
+      "already_configured": "Dieser Umrichter ist bereits konfiguriert.",
+      "reconfigure_successful": "Verbindungseinstellungen wurden aktualisiert."
     }
   },
   "options": {
